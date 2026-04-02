@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FocusX Mobile POS</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        :root { --p: #2563eb; --s: #16a34a; --d: #dc2626; --bg: #f8fafc; }
+        body { font-family: sans-serif; margin: 0; background: var(--bg); display: flex; flex-direction: column; height: 100vh; }
+        
+        /* Scanner Section */
+        #scanner-box { height: 35vh; background: #000; position: relative; }
+        #reader { width: 100%; height: 100%; }
+        #overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.7); z-index: 5; color: white; flex-direction: column; }
+
+        /* Cart Section */
+        #cart { flex: 1; overflow-y: auto; padding: 15px; }
+        .item { background: white; padding: 12px; border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        
+        /* Footer Controls */
+        .footer { background: white; padding: 15px; border-top: 1px solid #ddd; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        .total { grid-column: span 2; display: flex; justify-content: space-between; font-weight: bold; font-size: 20px; margin-bottom: 10px; }
+        .btn { border: none; border-radius: 6px; padding: 15px; font-weight: bold; cursor: pointer; color: white; }
+        .btn-pre { background: #64748b; }
+        .btn-inv { background: var(--p); }
+
+        /* Batch Modal */
+        #modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+        .m-content { background: white; padding: 20px; border-radius: 12px; width: 100%; }
+        .b-opt { width: 100%; padding: 12px; margin: 8px 0; border: 1px solid #ccc; border-radius: 6px; text-align: left; }
+
+        @media print { body * { visibility: hidden; } #print-receipt, #print-receipt * { visibility: visible; } #print-receipt { position: absolute; top: 0; left: 0; width: 100%; } }
+    </style>
+</head>
+<body>
+
+    <div id="scanner-box">
+        <div id="reader"></div>
+        <div id="overlay">
+            <button onclick="initScan()" class="btn btn-inv">?? START SCANNER</button>
+            <p style="font-size: 12px; margin-top: 10px;">Requires Camera Access</p>
+            <button onclick="testScan()" style="background:none; border:none; color:cyan; text-decoration:underline; margin-top:10px;">Or Simulate a Scan (Test Mode)</button>
+        </div>
+    </div>
+
+    <div id="cart">
+        <h3 style="margin-top:0">Store Cart</h3>
+        <div id="cart-list"><p style="color:#888; text-align:center;">No items yet.</p></div>
+    </div>
+
+    <div class="footer">
+        <div class="total"><span>Total</span><span id="total-price">$0.00</span></div>
+        <button class="btn btn-pre" onclick="focusXAction('PRE_ORDER')">PRE-ORDER</button>
+        <button class="btn btn-inv" onclick="focusXAction('INVOICE')">PAY & INVOICE</button>
+    </div>
+
+    <div id="modal">
+        <div class="m-content">
+            <h3 id="m-title">Product Name</h3>
+            <p>Select Batch:</p>
+            <div id="m-batches"></div>
+            <button onclick="closeModal()" class="btn" style="width:100%; background:#eee; color:#333; margin-top:10px;">Cancel</button>
+        </div>
+    </div>
+
+    <div id="print-receipt" style="display:none"></div>
+
+    <script>
+        let cartItems = [];
+        let html5QrCode;
+        let activeItem = null;
+
+        function initScan() {
+            document.getElementById('overlay').style.display = 'none';
+            html5QrCode = new Html5Qrcode("reader");
+            html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, onScan);
+        }
+
+        function onScan(code) {
+            if (navigator.vibrate) navigator.vibrate(100);
+            html5QrCode.pause();
+            processFoundItem(code);
+        }
+
+        function testScan() {
+            processFoundItem("MOCK-BARCODE-123");
+        }
+
+        function processFoundItem(code) {
+            // Mock FocusX data fetch
+            activeItem = {
+                id: code,
+                name: "Product " + code.slice(-4),
+                price: 45.00,
+                batches: ["Batch-2024-A", "Batch-2024-B"]
+            };
+            
+            document.getElementById('m-title').innerText = activeItem.name;
+            const container = document.getElementById('m-batches');
+            container.innerHTML = '';
+            activeItem.batches.forEach(b => {
+                container.innerHTML += `<button class="b-opt" onclick="confirmAdd('${b}')">${b}</button>`;
+            });
+            document.getElementById('modal').style.display = 'flex';
+        }
+
+        function confirmAdd(batch) {
+            cartItems.push({ ...activeItem, batch: batch });
+            updateCartUI();
+            closeModal();
+        }
+
+        function closeModal() {
+            document.getElementById('modal').style.display = 'none';
+            if(html5QrCode) html5QrCode.resume();
+        }
+
+        function updateCartUI() {
+            const list = document.getElementById('cart-list');
+            let total = 0;
+            list.innerHTML = cartItems.map((item, i) => {
+                total += item.price;
+                return `<div class="item">
+                    <div><b>${item.name}</b><br><small>${item.batch}</small></div>
+                    <b>$${item.price.toFixed(2)}</b>
+                </div>`;
+            }).join('');
+            document.getElementById('total-price').innerText = `$${total.toFixed(2)}`;
+        }
+
+        async function focusXAction(type) {
+            if (cartItems.length === 0) return alert("Cart is empty");
+            
+            if(type === 'INVOICE') {
+                const pay = confirm("Swipe/Insert Credit Card. Process payment?");
+                if(!pay) return;
+            }
+
+            // Simulate API Post to FocusX
+            const docId = type === 'INVOICE' ? 'INV-9901' : 'SO-2201';
+            alert(`${type} Posted to FocusX! Doc ID: ${docId}`);
+
+            if(type === 'INVOICE') {
+                printReceipt(docId);
+            }
+            cartItems = [];
+            updateCartUI();
+        }
+
+        function printReceipt(id) {
+            const pr = document.getElementById('print-receipt');
+            pr.innerHTML = `<h3>STORE RECEIPT</h3><p>ID: ${id}</p><hr>${document.getElementById('cart-list').innerHTML}`;
+            window.print();
+        }
+    </script>
+</body>
+</html>
